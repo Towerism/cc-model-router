@@ -27,12 +27,15 @@ Write `~/.config/cc-model-router/config.toml`:
 ```toml
 listen = "127.0.0.1:9940"
 web_search_model = "claude-haiku-5-5"  # optional: the Claude model that runs WebSearch for open-weight models; never an open-weight model
+forward_to_anthropic = true            # optional: false refuses every request that would go to Anthropic
 
 [models."qwen3.8-27b"]                 # the model ID exactly as Claude Code will send it
 base_url = "http://127.0.0.1:9931"     # the server's root; the router calls <base_url>/v1/chat/completions
 token_file = "~/.config/qlm/api-key"   # file holding the server's bearer token
 max_tokens = 16384                     # optional: cap on the output tokens Claude Code asks for
 preserve_thinking = true               # optional: sent as chat_template_kwargs.preserve_thinking
+upstream_model = "served-name"         # optional: the server's own name for the model (default: the model ID above)
+reasoning_effort = "high"              # optional: sent as chat_template_kwargs.reasoning_effort, in place of Claude Code's effort
 # optional: overrides Claude Code's values; keys other than temperature, top_p and top_k go in the extra body
 sampling = { temperature = 0.6, top_p = 0.95, top_k = 20, min_p = 0.0, repetition_penalty = 1.0 }
 ```
