@@ -296,3 +296,32 @@ def test_open_weight_malformed_tools_is_an_invalid_request(router, upstream):
         assert resp.json()["error"]["type"] == "invalid_request_error"
         assert "tools" in resp.json()["error"]["message"]
     assert upstream.requests == []
+
+
+def test_model_settings_name_the_upstream_model_and_fix_its_effort(make_router, upstream):
+    router = make_router('upstream_model = "served-name"\nreasoning_effort = "xhigh"\npreserve_thinking = true')
+    out = backend_request(router, upstream, {"messages": [{"role": "user", "content": "hi"}],
+                                             "thinking": {"type": "adaptive"},
+                                             "output_config": {"effort": "medium", "format": {
+                                                 "type": "json_schema", "schema": {"type": "object"}}}})
+
+    assert out["model"] == "served-name"
+    assert out["chat_template_kwargs"] == {"preserve_thinking": True, "reasoning_effort": "xhigh"}
+    # Claude Code's own effort would win over the model's on the server.
+    assert not {"reasoning_effort", "thinking"} & set(out)
+    assert out["response_format"]["type"] == "json_schema"  # the rest of output_config still reaches LiteLLM
+
+
+def test_without_forwarding_nothing_reaches_anthropic(make_router, upstream):
+    router = make_router(top="forward_to_anthropic = false")
+    claude = {"model": "claude-opus-5-5", "max_tokens": 5, "messages": [{"role": "user", "content": "hi"}]}
+    refused = [router.post("/v1/messages", json=claude, headers=CLAUDE_HEADERS),
+               router.post("/v1/messages/count_tokens", json=claude, headers=CLAUDE_HEADERS),
+               router.post("/v1/messages", json=WEB_SEARCH_BODY, headers=CLAUDE_HEADERS),
+               router.get("/v1/models?limit=1000")]
+
+    assert [r.status_code for r in refused] == [400] * 4
+    assert all("forward_to_anthropic" in r.json()["error"]["message"] for r in refused)
+    assert upstream.requests == []
+
+    assert backend_request(router, upstream, {"messages": [{"role": "user", "content": "hi"}]})["model"] == MODEL

@@ -52,7 +52,8 @@ def load_config(path):
     if web_search_model in models:
         raise SystemExit(f"cc-model-router: web_search_model = {web_search_model!r} is an open-weight model; "
                          "it must be a Claude model, because only Anthropic can run WebSearch")
-    return {"listen": cfg.get("listen", "127.0.0.1:9940"), "models": models, "web_search_model": web_search_model}
+    return {"listen": cfg.get("listen", "127.0.0.1:9940"), "models": models, "web_search_model": web_search_model,
+            "forward_to_anthropic": cfg.get("forward_to_anthropic", True)}
 
 
 def error(status, message):
@@ -123,10 +124,15 @@ def open_weight_request(body, model):
     extra = {}
     for k, v in model.get("sampling", {}).items():
         (req if k in TOP_LEVEL_SAMPLING else extra)[k] = v
-    if "preserve_thinking" in model:
-        extra["chat_template_kwargs"] = {"preserve_thinking": model["preserve_thinking"]}
-    return {**req, "model": f"hosted_vllm/{body['model']}", "api_base": model["base_url"].rstrip("/") + "/v1",
-            "api_key": model["token"], "extra_body": extra}
+    template = {k: model[k] for k in ("preserve_thinking", "reasoning_effort") if k in model}
+    if template:
+        extra["chat_template_kwargs"] = template
+    if "reasoning_effort" in model:  # LiteLLM would send Claude Code's own effort too, and it wins over the template's
+        req.pop("thinking", None)
+        if isinstance(req.get("output_config"), dict):
+            req["output_config"] = {k: v for k, v in req["output_config"].items() if k != "effort"}
+    return {**req, "model": f"hosted_vllm/{model.get('upstream_model', body['model'])}",
+            "api_base": model["base_url"].rstrip("/") + "/v1", "api_key": model["token"], "extra_body": extra}
 
 
 def create_app(config, anthropic_url=ANTHROPIC):
@@ -135,6 +141,9 @@ def create_app(config, anthropic_url=ANTHROPIC):
     client = httpx.AsyncClient(timeout=None, trust_env=False)
 
     async def to_anthropic(request, content, web_search=False):
+        if not config.get("forward_to_anthropic", True):
+            log.warning("refused %s %s: forward_to_anthropic is false", request.method, request.url.path)
+            return error(400, "cc-model-router: this request would go to Anthropic, and forward_to_anthropic is false")
         url = anthropic_url + request.url.path + (f"?{request.url.query}" if request.url.query else "")
         headers = [(k, v) for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP]
         if web_search:  # the router reads its error body; Anthropic would answer with brotli, which httpx can't decode
